@@ -61,6 +61,10 @@ A provider is one file in `providers/` that fetches readings from a vendor's clo
 
 `config.json` is now version 3: each profile has a `solar` block (`provider` plus `settings` per provider) in place of the old `growatt` block. Older files are upgraded the next time settings are saved, and your Growatt token is carried over. To roll back to an older release after that, copy the token into the old `growatt` block by hand.
 
+### Home Assistant feed
+
+Set `HA_KEY=<long random string>` in `.env` and restart. `GET /api/ha/solar` with the header `x-ha-key` then returns the default profile's readings, including `device`, the raw live record from Growatt. Morning Desk stays the only thing calling Growatt, at most once every 5.5 minutes however often Home Assistant asks.
+
 ## Minimum container requirements
 
 | Resource | Minimum |

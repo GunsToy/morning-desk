@@ -147,6 +147,8 @@ function pickDevices(listResponse) {
 export default {
   id: 'growatt',
   label: 'Growatt',
+  // Growatt allows one call per endpoint every 5 minutes; the extra 30 s keeps clear of that edge.
+  refreshMs: 5.5 * 60 * 1000,
   fields: [
     { name: 'server', label: 'Growatt region', type: 'select', options: SERVERS, required: true },
     { name: 'apiToken', label: 'API token', type: 'password', secret: true, placeholder: 'Paste your OpenAPI token' }
@@ -182,13 +184,14 @@ export default {
     } catch { /* Some Growatt models do not expose the v4 live-flow endpoint. */ }
     // Spread the primary live device last so storage/hybrid fields (ppv, outPutPower, pAcInPut, capacity, pDischarge)
     // take priority over coarser plant-level values.
-    return normaliseSolar({ ...plant, ...(plantData ?? {}), liveDevices: liveDeviceData, ...(liveDeviceData[0] ?? {}) });
+    // device: the raw live record, for Home Assistant (/api/ha/solar), which reads Growatt's own field names.
+    return { ...normaliseSolar({ ...plant, ...(plantData ?? {}), liveDevices: liveDeviceData, ...(liveDeviceData[0] ?? {}) }), device: liveDeviceData[0] ?? null };
   },
 
   explainError: error => error.name === 'TimeoutError'
-    ? 'Growatt did not answer within 15 seconds. The widget will try again in 15 minutes.'
+    ? 'Growatt did not answer within 15 seconds. The widget will try again in a few minutes.'
     : /frequently_access/i.test(error.message)
-      ? 'Growatt has temporarily rate-limited this API token. The widget will wait 15 minutes before trying again.'
+      ? 'Growatt has temporarily rate-limited this API token. The widget will try again in a few minutes.'
       : /permission_denied/i.test(error.message)
         ? 'Growatt accepted the token but has not authorized it for this plant. Create a new OpenAPI token for the account that owns the plant, or ask the installer to authorize OpenAPI access.'
         : error.message

@@ -23,6 +23,8 @@ services:
       - SSO_PUBLIC_URL=${SSO_PUBLIC_URL:-}
       - SSO_NAME=${SSO_NAME:-}
       - SSO_ADMIN_GROUP=${SSO_ADMIN_GROUP:-}
+      # Key for the read-only Home Assistant solar feed (/api/ha/solar, header x-ha-key). Empty: feed is off.
+      - HA_KEY=${HA_KEY:-}
     volumes:
       # Persist config (Growatt token + location). Create the file first if it does not exist.
       - ./config.json:/app/config.json

@@ -11,7 +11,7 @@ import * as providers from './providers/index.mjs';
 import { describeSettings, keepPreviousFlow, publicSchema, USER_AGENT, FETCH_TIMEOUT_MS } from './providers/common.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-// One solar cache per profile, so profiles on different solar accounts never share readings.
+// One solar cache per provider account, so different accounts never share readings and the same account is polled once.
 const solarCaches = new Map();
 const SOLAR_TTL = 15 * 60 * 1000;
 
@@ -160,7 +160,7 @@ app.get('/auth/sso/callback', async (req, res) => {
 });
 
 // Everything else under /api needs a signed-in session: the dashboard shows the home's location and power.
-const OPEN_API = new Set(['/session', '/auth/login', '/auth/setup', '/auth/logout']);
+const OPEN_API = new Set(['/session', '/auth/login', '/auth/setup', '/auth/logout', '/ha/solar']); // /ha/solar checks its own key
 app.use('/api', (req, res, next) => {
   if (OPEN_API.has(req.path)) return next();
   req.user = auth.sessionFromReq(req);
@@ -477,7 +477,6 @@ app.put('/api/profiles/:id', handle(async (req, res) => {
     auth.destroySessionsFor(req.params.id);
     await saveSessions();
   }
-  solarCaches.delete(req.params.id);
   res.json({ profile });
 }));
 
@@ -491,7 +490,6 @@ app.delete('/api/profiles/:id', requireAdmin, handle(async (req, res) => {
   });
   auth.destroySessionsFor(req.params.id);
   await saveSessions();
-  solarCaches.delete(req.params.id);
   res.json({ ok: true });
 }));
 
@@ -525,29 +523,47 @@ app.get('/api/news', async (req, res) => {
   } catch (error) { res.status(502).json({ error: error.message }); }
 });
 
+// Every consumer (dashboard, any profile with the same account, Home Assistant) shares one Growatt call: the cache holds
+// the request itself, so callers arriving while it is still in flight wait for it instead of calling again.
+function solarReading(profile) {
+  const provider = providers.get(profile.solar.provider);
+  const settings = profile.solar.settings[provider.id] ?? provider.defaults();
+  if (!provider.isConfigured(settings)) return { status: 200, value: { configured: false } };
+  const key = JSON.stringify([provider.id, settings]);
+  const cache = solarCaches.get(key);
+  if (cache && cache.until > Date.now()) return cache.result.then(r => ({ ...r, status: r.value.error ? 429 : 200 }));
+  const ttl = Math.max(provider.refreshMs ?? SOLAR_TTL, provider.minIntervalMs ?? 0);
+  const previous = cache?.result;
+  const entry = { until: Infinity };
+  entry.result = (async () => {
+    const last = (await previous)?.value ?? {};
+    try {
+      return { status: 200, value: keepPreviousFlow(await provider.fetchReadings(settings), last) };
+    } catch (error) {
+      return { status: 502, value: { configured: true, error: provider.explainError ? provider.explainError(error) : error.message } };
+    } finally {
+      entry.until = Date.now() + ttl;
+    }
+  })();
+  solarCaches.set(key, entry);
+  return entry.result;
+}
+
 app.get('/api/solar', async (req, res) => {
   let profile;
   try { profile = profileFor(req, await store.read()); } catch (error) { return res.status(error.status ?? 500).json({ error: error.message }); }
-  const provider = providers.get(profile.solar.provider);
-  const settings = profile.solar.settings[provider.id] ?? provider.defaults();
-  if (!provider.isConfigured(settings)) return res.json({ configured: false });
-  // Keyed by the settings too: profile ids are reused after a delete, and a poll still in flight when a profile is
-  // deleted or its credentials change writes back readings that must not reach whoever holds the id next.
-  const key = JSON.stringify([provider.id, settings]);
-  const saved = solarCaches.get(profile.id);
-  const cache = saved?.key === key ? saved : { until: 0, value: null };
-  try {
-    if (cache.until > Date.now()) return res.status(cache.value?.error ? 429 : 200).json(cache.value);
-    const readings = await provider.fetchReadings(settings);
-    const value = keepPreviousFlow(readings, cache.value ?? {});
-    solarCaches.set(profile.id, { key, until: Date.now() + Math.max(SOLAR_TTL, provider.minIntervalMs ?? 0), value });
-    res.json(value);
-  } catch (error) {
-    const value = { configured: true, error: provider.explainError ? provider.explainError(error) : error.message };
-    solarCaches.set(profile.id, { key, until: Date.now() + SOLAR_TTL, value });
-    res.status(502).json(value);
-  }
+  const { status, value } = await solarReading(profile);
+  res.status(status).json(value);
 });
+
+// Read-only feed for Home Assistant, which has no sign-in: the default profile's readings, behind HA_KEY. Off while unset.
+// Always 200 once authorised, so a Growatt refusal reaches HA as readings without "device" and it keeps its last values.
+app.get('/api/ha/solar', handle(async (req, res) => {
+  const key = process.env.HA_KEY;
+  const digest = value => crypto.createHash('sha256').update(value).digest();
+  if (!key || !crypto.timingSafeEqual(digest(req.get('x-ha-key') ?? ''), digest(key))) return res.status(401).json({ error: 'Wrong or missing key.' });
+  res.json((await solarReading(pickProfile(await store.read()))).value);
+}));
 
 app.get('/api/sky', async (_req, res) => {
   try {

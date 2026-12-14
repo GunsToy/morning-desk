@@ -9,6 +9,7 @@
 //   publicValues(s)      - OPTIONAL: the non-secret values the browser may see (defaults to the non-secret fields)
 //   fetchReadings(s)     - asks the provider's cloud for live data and returns a readings object (see below)
 //   explainError(e)      - OPTIONAL: turns an error from fetchReadings into a message for the dashboard
+//   refreshMs            - OPTIONAL: how long the server reuses a reading (default 15 minutes)
 //   minIntervalMs        - OPTIONAL: never poll more often than this (the dashboard polls every 15 minutes)
 //
 // Each field is { name, label, type: 'url' | 'text' | 'password' | 'select', secret?, required?, placeholder?, maxLength? }.
