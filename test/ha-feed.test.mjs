@@ -5,6 +5,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+// These start the real server, so they need the dependencies; CI installs none and skips them.
+const skip = await import('express').then(() => false, () => 'dependencies not installed');
+
 async function start(t, port, env) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'md-ha-'));
   const config = path.join(dir, 'config.json');
@@ -15,7 +18,7 @@ async function start(t, port, env) {
   return key => fetch(`http://127.0.0.1:${port}/api/ha/solar`, { headers: key === undefined ? {} : { 'x-ha-key': key } });
 }
 
-test('Home Assistant feed answers only with the right key', async t => {
+test('Home Assistant feed answers only with the right key', { skip }, async t => {
   const get = await start(t, 41871, { HA_KEY: 'right' });
   assert.equal((await get()).status, 401);
   assert.equal((await get('wrong')).status, 401);
@@ -24,7 +27,7 @@ test('Home Assistant feed answers only with the right key', async t => {
   assert.deepEqual(await ok.json(), { configured: false });
 });
 
-test('Home Assistant feed is off while HA_KEY is unset', async t => {
+test('Home Assistant feed is off while HA_KEY is unset', { skip }, async t => {
   const get = await start(t, 41872, { HA_KEY: '' });
   assert.equal((await get('')).status, 401);
 });
